@@ -502,8 +502,8 @@ if(/type=recovery/.test(location.hash) && !/reset-password/.test(location.pathna
         </div>
       </div>
       <p class="muted">Shows the current contract per unit only. Past renters stay on file — tap "🕘 History" on a unit to see them.</p>
-      <table style="width:100%;table-layout:fixed;">
-        <thead><tr><th>Contract</th><th>Unpaid</th><th></th></tr></thead>
+      <table>
+        <thead><tr><th>Unit</th><th>Renter</th><th>Rent</th><th>Start</th><th>End</th><th>Status</th><th>Unpaid</th><th></th></tr></thead>
         <tbody id="contractsTable"></tbody>
       </table>
     </div>
@@ -4102,21 +4102,16 @@ function clearUnitFilter(){
 
 function contractRowHtml(c, unitNames, opts){
   opts = opts || {};
-  const b = opts.balance, owes = b && Number(b.periods_unpaid) > 0;
-  const rentTxt = escalationActive(c) ? fmtMoney(currentEscalatedRent(c)) : fmtMoney(c.rent_amount);
-  const stat = `<span class="badge b-${c.status}">${c.status}</span>${c.status==='cancelled' && c.recover_dues ? ' <span class="badge b-expiring">recovering dues</span>' : ''}${b?.past_end_date ? ' <span class="badge b-expiring" title="No newer contract is on file, so the same terms continue">past end · continuing</span>' : ''}`;
-  const unpaid = owes
-    ? `<span style="color:var(--bad);font-weight:700;">${fmtMoney(b.balance)}</span><br><span class="muted" style="font-size:12px;">${Number(b.periods_unpaid)} ${periodUnitLabel(b.rent_period, Number(b.periods_unpaid))}</span><br><button class="btn small" style="margin-top:4px;" onclick="openRenterPay('${c.id}')">Collect</button>`
-    : balanceCellHtml(b, c.status==='active');
   return `
     <tr class="${opts.rowClass||''}" ${opts.hidden ? 'style="display:none;"' : ''}>
-      <td style="word-break:break-word;">${opts.indent ? '<span class="muted">↳ </span>' : ''}<strong>${(unitNames||[]).filter(Boolean).join(', ') || '—'}</strong><br>${c.renters?.name||'—'}<br><span class="muted" style="font-size:12px;">${rentTxt}/${(c.rent_period||'month').replace(/ly$/,'').replace('dai','day')}</span> ${stat}</td>
-      <td style="width:96px;">${unpaid}</td>
-      <td onclick="var d=this.parentNode.nextElementSibling;var o=d.style.display==='none';d.style.display=o?'':'none';this.textContent=o?'▴':'▾';" style="width:36px;text-align:center;font-size:18px;cursor:pointer;">▾</td>
-    </tr>
-    <tr style="display:none;"><td colspan="3" style="padding:2px 8px 12px;">
-      <div class="muted" style="font-size:13px;margin-bottom:6px;">${fmtDate(c.start_date)} → ${fmtDate(c.end_date)}${owes ? ' · unpaid ' + balanceRangeText(b) : ''}${escalationActive(c) ? ' · ' + escalationLabel(c) : ''}</div>
-      <div style="display:flex;flex-wrap:wrap;gap:6px;">
+      <td>${opts.indent ? '<span class="muted">↳ </span>' : ''}${(unitNames||[]).filter(Boolean).join(', ') || '—'}</td>
+      <td>${c.renters?.name||'—'}</td>
+      <td>${escalationActive(c) ? `${fmtMoney(currentEscalatedRent(c))}<br><span class="muted" style="font-size:11px;" title="Starting rent ${fmtMoney(c.rent_amount)}">${escalationLabel(c)}</span>` : fmtMoney(c.rent_amount)}</td>
+      <td>${fmtDate(c.start_date)}</td>
+      <td>${fmtDate(c.end_date)}</td>
+      <td><span class="badge b-${c.status}">${c.status}</span>${c.status==='cancelled' && c.recover_dues ? '<br><span class="badge b-expiring">recovering dues</span>' : ''}${opts.balance?.past_end_date ? '<br><span class="badge b-expiring" title="No newer contract is on file, so the same terms continue">past end · continuing</span>' : ''}</td>
+      <td ${opts.balance && Number(opts.balance.periods_unpaid) > 0 ? `class="clickRow" style="cursor:pointer;" title="Tap to collect payment" onclick="openRenterPay('${c.id}')"` : ''}>${balanceCellHtml(opts.balance, c.status==='active')}${opts.balance && Number(opts.balance.periods_unpaid) > 0 ? '<br><span style="color:var(--accent);font-size:12px;font-weight:700;">Tap to collect ›</span>' : ''}</td>
+      <td>
         ${opts.historyBtn||''}
         <button class="btn secondary small" onclick="startEditContract('${c.id}')">Edit</button>
         <button class="btn secondary small" onclick="printContract('${c.id}')">Preview</button>
@@ -4132,8 +4127,8 @@ function contractRowHtml(c, unitNames, opts){
         ${c.status==='cancelled' ? (c.recover_dues
             ? `<button class="btn secondary small" onclick="setRecoverDues('${c.id}', false)" title="Remove its unpaid rent from every list">Write off dues</button>`
             : `<button class="btn secondary small" onclick="setRecoverDues('${c.id}', true)" title="Put its unpaid rent back on the overdue list">Recover dues</button>`) : ''}
-      </div>
-    </td></tr>`;
+      </td>
+    </tr>`;
 }
 
 let hideCancelledContracts = false;
@@ -4167,13 +4162,13 @@ async function loadContractsTable(){
   let contractIdFilter = null;
   if(unitIdsToMatch){
     if(unitIdsToMatch.length === 0){
-      document.getElementById('contractsTable').innerHTML = '<tr><td colspan="3" class="muted">No units in this filter.</td></tr>';
+      document.getElementById('contractsTable').innerHTML = '<tr><td colspan="8" class="muted">No units in this filter.</td></tr>';
       return;
     }
     const { data: cuRows } = await sb.from('contract_units').select('contract_id').in('unit_id', unitIdsToMatch);
     contractIdFilter = [...new Set((cuRows||[]).map(r=>r.contract_id))];
     if(contractIdFilter.length === 0){
-      document.getElementById('contractsTable').innerHTML = '<tr><td colspan="3" class="muted">No contracts for this filter.</td></tr>';
+      document.getElementById('contractsTable').innerHTML = '<tr><td colspan="8" class="muted">No contracts for this filter.</td></tr>';
       return;
     }
   }
@@ -4240,7 +4235,7 @@ async function loadContractsTable(){
   });
 
   document.getElementById('contractsTable').innerHTML = html ||
-    `<tr><td colspan="3" class="muted">${hideCancelledContracts && (allData||[]).length ? 'Cancelled contracts are hidden. Tap "Show cancelled contracts" to see them.' : 'No contracts yet.'}</td></tr>`;
+    `<tr><td colspan="8" class="muted">${hideCancelledContracts && (allData||[]).length ? 'Cancelled contracts are hidden. Tap "Show cancelled contracts" to see them.' : 'No contracts yet.'}</td></tr>`;
 }
 
 async function cancelContract(id){
