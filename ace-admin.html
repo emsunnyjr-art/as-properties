@@ -6522,9 +6522,9 @@ async function loadRemindCard(){
   remindRows = Object.values(groups).sort((a,b)=>b.worst - a.worst);
   const cids = remindRows.map(g=>g.contract_id);
   if(cids.length){
-    const { data: cs } = await sb.from('contracts').select('id, renters(email, contact_number)').in('id', cids);
+    const { data: cs } = await sb.from('contracts').select('id, renters(id, email, contact_number)').in('id', cids);
     const m = {}; (cs||[]).forEach(c=>m[c.id] = c.renters || {});
-    remindRows.forEach(g=>{ g.email = m[g.contract_id]?.email || ''; g.phone = m[g.contract_id]?.contact_number || ''; });
+    remindRows.forEach(g=>{ g.email = m[g.contract_id]?.email || ''; g.phone = m[g.contract_id]?.contact_number || ''; g.renter_id = m[g.contract_id]?.id || ''; });
   }
   try{
     const rids = remindRows.flatMap(g=>g.rids||[]);
@@ -6539,14 +6539,27 @@ async function loadRemindCard(){
 }
 function remindRowHtml(g, sent){
   const s = sent.has(g.contract_id);
-  const status = g.worst > 0 ? `<span style="color:var(--bad);">${g.worst} day${g.worst===1?'':'s'} late</span>` : (g.worst === 0 ? '<b>due today</b>' : `due in ${-g.worst} day${g.worst===-1?'':'s'}`);
-  return `<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;padding:8px 0;border-top:1px solid rgba(255,255,255,.08);${s?'opacity:.5;':''}">
-    <div style="min-width:0;"><b>${bulkEsc(g.name)}</b> <span class="muted">${bulkEsc(g.building||'')} ${bulkEsc(g.unit||'')}</span><br>
-      <span style="font-size:13px;">${fmtMoney(g.total)} · ${g.items.length} item${g.items.length===1?'':'s'} · ${status}${g.autoToday?' · <span class="muted">SMS/email already sent this morning</span>':''}</span></div>
-    <div style="display:flex;gap:6px;align-items:center;">
-      <button class="btn small" onclick="remindOpen('${g.contract_id}')">Send</button>
-      <label style="display:flex;align-items:center;gap:4px;font-size:13px;margin:0;"><input type="checkbox" style="width:auto;" ${s?'checked':''} onchange="remindTick('${g.contract_id}', this.checked)"> Sent</label>
-    </div></div>`;
+  const chip = g.worst > 0 ? `<span style="color:var(--bad);white-space:nowrap;">${g.worst}d late</span>` : (g.worst === 0 ? '<b style="white-space:nowrap;">due today</b>' : `<span class="muted" style="white-space:nowrap;">in ${-g.worst}d</span>`);
+  const items = g.items.slice().sort((a,b)=>a.due<b.due?-1:1).map(i=>{
+    const lbl = (i.type==='plan_installment' ? 'Plan ' : '') + new Date(i.due+'T00:00:00').toLocaleDateString('en-PH',{month:'short',day:'numeric',year:'numeric'});
+    const st = i.off > 0 ? `<span style="color:var(--bad);">${i.off}d late</span>` : (i.off === 0 ? 'today' : `in ${-i.off}d`);
+    return `<div style="display:flex;justify-content:space-between;gap:8px;"><span>${lbl} · ${st}</span><span>${fmtMoney(i.owed)}</span></div>`;
+  }).join('');
+  const contact = [g.phone, g.email].filter(Boolean).map(bulkEsc).join(' · ') || '<span style="color:var(--bad);">No mobile/email on file</span>';
+  return `<details style="border-top:1px solid rgba(255,255,255,.08);${s?'opacity:.5;':''}">
+    <summary style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:7px 0;cursor:pointer;list-style:none;">
+      <span style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${s?'✔ ':''}<b>${bulkEsc(g.name)}</b></span>
+      <span style="white-space:nowrap;font-size:13px;">${fmtMoney(g.total)} · ${chip} ▾</span></summary>
+    <div style="padding:0 0 10px;font-size:13px;">
+      <div class="muted" style="margin-bottom:4px;">${bulkEsc(g.building||'')} ${bulkEsc(g.unit||'')}</div>
+      ${items}
+      <div class="muted" style="margin:6px 0;">${contact}${g.autoToday?' · SMS/email auto-sent this morning':''}</div>
+      <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
+        <button class="btn small" onclick="remindOpen('${g.contract_id}')">Send</button>
+        <button class="btn secondary small" onclick="openRenterPay('${g.contract_id}')">Collect</button>
+        ${g.renter_id?`<button class="btn secondary small" onclick="showRenterDetail('${g.renter_id}')">Renter</button>`:''}
+        <label style="display:flex;align-items:center;gap:4px;margin:0;"><input type="checkbox" style="width:auto;" ${s?'checked':''} onchange="remindTick('${g.contract_id}', this.checked)"> Sent</label>
+      </div></div></details>`;
 }
 function remindRender(){
   const el = document.getElementById('remindCard');
@@ -6554,17 +6567,23 @@ function remindRender(){
   const rows = remindRows.filter(g=>g.items.some(i=>i.off >= -3));
   const win = rows.filter(g=>g.items.some(i=>i.off >= -3 && i.off <= 3));
   const old = rows.filter(g=>!win.includes(g));
-  if(!rows.length){ el.innerHTML = `<div class="card"><p class="section-title">Collect this week</p><p class="muted">Nothing due from 3 days ago to 3 days ahead, and nothing overdue.</p></div>`; return; }
+  if(!rows.length){ el.innerHTML = `<div class="card"><p class="section-title" style="margin:0;">Collect this week</p><p class="muted" style="margin:4px 0 0;">Nothing due or overdue.</p></div>`; return; }
   const done = win.filter(g=>sent.has(g.contract_id)).length;
   const tot = win.reduce((t,g)=>t+g.total,0);
-  el.innerHTML = `<div class="card" style="border-color:var(--accent);">
-    <p class="section-title" style="margin-bottom:2px;">Collect this week <span class="muted" style="font-weight:400;font-size:13px;">— 3 days back to 3 days ahead · ${win.length} renter${win.length===1?'':'s'} · ${fmtMoney(tot)} · ${done} sent by you today</span></p>
-    <p class="muted" style="margin-top:0;">SMS and email go out automatically at 6 AM on the day 3 before, due day, 1 and 3 days late, then weekly. For Viber or Messenger: tap Send, pick the app, then tick "Sent".</p>
-    ${win.length ? `<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:6px 0;"><button class="btn" onclick="remindSendAll('win')">📤 Send all (${win.length}) by SMS + email</button><label style="font-size:13px;margin:0;display:flex;align-items:center;gap:4px;"><input type="checkbox" id="rsaSms" checked style="width:auto;"> SMS</label><label style="font-size:13px;margin:0;display:flex;align-items:center;gap:4px;"><input type="checkbox" id="rsaEmail" checked style="width:auto;"> Email</label></div>` : ''}
-    ${win.map(g=>remindRowHtml(g, sent)).join('') || '<p class="muted">Nobody in this window.</p>'}
-    ${old.length ? `<p class="section-title" style="margin:14px 0 2px;font-size:15px;color:var(--bad);">Overdue more than 3 days (${old.length}) <button class="btn secondary small" style="margin-left:8px;" onclick="remindSendAll('old')">Send all</button></p>${old.map(g=>remindRowHtml(g, sent)).join('')}` : ''}
+  const oldTot = old.reduce((t,g)=>t+g.total,0);
+  const openOld = remindOldOpen ? ' open' : '';
+  el.innerHTML = `<div class="card" style="border-color:var(--accent);padding:10px 12px;">
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
+      <b>Collect this week <span class="muted" style="font-weight:400;font-size:13px;">· ${win.length} · ${fmtMoney(tot)}${done?` · ${done} sent`:''}</span></b>
+      ${win.length ? `<span style="display:flex;gap:8px;align-items:center;"><label style="font-size:13px;margin:0;display:flex;align-items:center;gap:3px;"><input type="checkbox" id="rsaSms" checked style="width:auto;">SMS</label><label style="font-size:13px;margin:0;display:flex;align-items:center;gap:3px;"><input type="checkbox" id="rsaEmail" checked style="width:auto;">Email</label><button class="btn small" onclick="remindSendAll('win')">Send all</button></span>` : ''}
+    </div>
+    ${win.map(g=>remindRowHtml(g, sent)).join('') || '<p class="muted" style="margin:6px 0;">Nobody in this window.</p>'}
+    ${old.length ? `<details id="remindOld" style="margin-top:8px;"${openOld} ontoggle="remindOldOpen=this.open"><summary style="cursor:pointer;color:var(--bad);font-weight:700;padding:6px 0;border-top:1px solid rgba(255,255,255,.15);">Overdue over 3 days · ${old.length} · ${fmtMoney(oldTot)} ▾</summary>
+      <div style="text-align:right;margin-bottom:2px;"><button class="btn secondary small" onclick="remindSendAll('old')">Send all overdue</button></div>${old.map(g=>remindRowHtml(g, sent)).join('')}</details>` : ''}
+    <p class="muted" style="margin:6px 0 0;font-size:12px;">Auto SMS/email at 6 AM: 3 days before, due day, 1 and 3 days late, then weekly. Viber/Messenger: tap a name, then Send.</p>
   </div>`;
 }
+let remindOldOpen = false;
 function remindTick(cid, on){ const s = remindSentSet(); if(on) s.add(cid); else s.delete(cid); remindSentSave(s); remindRender(); }
 function remindMessage(g, payText){
   const lines = g.items.slice().sort((a,b)=>a.due<b.due?-1:1).map(i=>{
