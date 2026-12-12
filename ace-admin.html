@@ -4983,6 +4983,85 @@ async function openRenterPay(contractId){
   ov.innerHTML = '<div class="card" style="max-width:760px;width:100%;"><p class="muted">Loading…</p></div>';
   await rpLoad();
 }
+
+// ---------- Renter contact card: details + ready message + one "Send via" dropdown ----------
+let rcCtx = null;
+function closeRenterCard(){ const o = document.getElementById('renterCardOverlay'); if(o) o.style.display = 'none'; }
+async function openRenterCard(){
+  let ov = document.getElementById('renterCardOverlay');
+  if(!ov){
+    ov = document.createElement('div');
+    ov.id = 'renterCardOverlay';
+    ov.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.6);z-index:1100;display:flex;align-items:flex-start;justify-content:center;overflow:auto;padding:24px 12px;';
+    ov.addEventListener('click', e=>{ if(e.target === ov) closeRenterCard(); });
+    document.body.appendChild(ov);
+  }
+  ov.style.display = 'flex';
+  ov.innerHTML = '<div class="card" style="max-width:560px;width:100%;margin:0;"><p class="muted">Loading…</p></div>';
+  const { data: c } = await sb.from('contracts').select('renter_id, renters(id, name, email, contact_number, portal_token)').eq('id', rpContractId).maybeSingle();
+  const r = c?.renters || {};
+  const { data: cus } = await sb.from('contract_units').select('units(unit_name)').eq('contract_id', rpContractId);
+  const units = (cus||[]).map(x=>x.units?.unit_name).filter(Boolean).join(', ') || (window._rpHead?.unit_names || '');
+  const today = manilaToday();
+  const due = rpRows.filter(x=>x.due_date <= today).sort((a,b)=>a.period_start<b.period_start?-1:1);
+  const total = due.reduce((t,x)=>t+x.balance, 0);
+  const lines = due.map(x=>{
+    const late = Math.round((new Date(today+'T00:00:00') - new Date(x.due_date+'T00:00:00'))/86400000);
+    return `- ${rpPeriodLabel(x)}: ${fmtMoney(x.balance)} (due ${fmtDate(x.due_date)}${late>0?`, ${late} day${late===1?'':'s'} late`:''})`;
+  }).join('\n');
+  const payText = await buildPaymentInstructionsText();
+  const ps = due.map(x=>x.period_start).filter(Boolean).join(',');
+  const payLink = r.portal_token ? portalLinkFor(r) + (ps ? '&b=' + ps : '') : '';
+  const linkText = payLink ? `\n\nPay and upload your receipt:\n${payLink}` : '';
+  const msg = due.length
+    ? `Hi ${r.name||''}, friendly reminder from Ace Properties for ${units||'your unit'}:\n\n${lines}\n\nTotal: ${fmtMoney(total)}${payText}${linkText}`
+    : `Hi ${r.name||''}, this is Ace Properties regarding ${units||'your unit'}.`;
+  rcCtx = { name: r.name||'', email: r.email||'', phone: r.contact_number||'', digits: viberNumber(r.contact_number), link: payLink };
+  const opts = [
+    ['viber','💜 Viber', !!rcCtx.digits], ['messenger','🔵 Messenger', true], ['telegram','✈️ Telegram', true],
+    ['whatsapp','🟢 WhatsApp', !!rcCtx.digits], ['wechat','🟩 WeChat', true], ['sms','💬 SMS', !!rcCtx.phone],
+    ['email','📧 Email', !!rcCtx.email], ['share','📤 Other app…', true], ['copy','📋 Copy message only', true]
+  ];
+  ov.innerHTML = `<div class="card" style="max-width:560px;width:100%;margin:0;">
+    <div style="display:flex;justify-content:space-between;gap:10px;align-items:flex-start;">
+      <div><p class="section-title" style="margin:0;">${bulkEsc(r.name||'')}</p><p class="muted" style="margin:2px 0 0;">${bulkEsc(units)}</p></div>
+      <button class="btn secondary small" onclick="closeRenterCard()">Close</button>
+    </div>
+    <div style="margin:10px 0;font-size:14px;line-height:1.7;">
+      ${rcCtx.phone ? `📞 <a href="tel:${bulkEsc(rcCtx.phone.replace(/[^0-9+]/g,''))}">${bulkEsc(rcCtx.phone)}</a>` : '<span style="color:var(--bad);">📞 No mobile number on file</span>'}<br>
+      ${rcCtx.email ? `✉️ ${bulkEsc(rcCtx.email)}` : '<span class="muted">✉️ No email on file</span>'}<br>
+      <b>${due.length ? `${due.length} due · ${fmtMoney(total)}` : 'Nothing due right now'}</b>
+    </div>
+    <label>Message (edit if you like)</label>
+    <textarea id="rcMsg" rows="9">${bulkEsc(msg)}</textarea>
+    <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:8px;">
+      <select id="rcVia" style="flex:1;min-width:150px;">${opts.map(o=>`<option value="${o[0]}" ${o[2]?'':'disabled'}>${o[1]}${o[2]?'':' (no number/email)'}</option>`).join('')}</select>
+      <button class="btn" onclick="rcSend()">Send</button>
+    </div>
+    <p id="rcNote" class="muted" style="margin:8px 0 0;font-size:13px;"></p>
+  </div>`;
+}
+async function rcSend(){
+  const via = document.getElementById('rcVia').value, text = document.getElementById('rcMsg').value, note = document.getElementById('rcNote');
+  const enc = encodeURIComponent(text), d = rcCtx.digits;
+  const copy = async ()=>{ try{ await navigator.clipboard.writeText(text); return true; }catch(_){ const t = document.getElementById('rcMsg'); t.select(); try{ return document.execCommand('copy'); }catch(__){ return false; } } };
+  if(via === 'copy'){ note.textContent = (await copy()) ? '✔ Message copied.' : 'Could not copy — select the text and copy it.'; return; }
+  if(via === 'sms'){ location.href = smsHref(rcCtx.phone, text); return; }
+  if(via === 'email'){ location.href = `mailto:${encodeURIComponent(rcCtx.email)}?subject=${encodeURIComponent('Ace Properties — payment reminder')}&body=${enc}`; return; }
+  if(via === 'whatsapp'){ window.open(`https://wa.me/${d}?text=${enc}`, '_blank'); return; }
+  if(via === 'telegram'){ location.href = `tg://msg?text=${enc}`; note.textContent = 'Telegram opens — pick the renter and send. If nothing opens, use "Copy message only".'; return; }
+  if(via === 'share'){
+    if(navigator.share){ try{ await navigator.share({ text }); }catch(_){} } else { note.textContent = (await copy()) ? '✔ Message copied — paste it in any app.' : 'Sharing is not available here.'; }
+    return;
+  }
+  // Viber, Messenger, WeChat cannot take a pre-filled message from a web page: copy it, open the app, paste.
+  const ok = await copy();
+  note.textContent = ok ? '✔ Message copied — the app opens now; open the renter\'s chat and paste it.' : 'Could not copy automatically — select the message and copy it, then open the app.';
+  if(via === 'viber') location.href = `viber://chat?number=${d}`;
+  else if(via === 'messenger') location.href = 'fb-messenger://';
+  else if(via === 'wechat') location.href = 'weixin://';
+}
+
 function closeRenterPay(){ const ov = document.getElementById('renterPayOverlay'); if(ov) ov.style.display = 'none'; }
 async function rpLoad(){
   const ov = document.getElementById('renterPayOverlay');
@@ -5012,11 +5091,12 @@ function rpRender(){
   <div class="card" style="max-width:760px;width:100%;margin:0;">
     <div style="display:flex;justify-content:space-between;gap:10px;align-items:flex-start;">
       <div>
-        <p class="section-title" style="margin:0;">${bulkEsc(h.renter_name||'')}</p>
+        <p class="section-title" style="margin:0;cursor:pointer;color:var(--accent);" title="Open contact card and send a reminder" onclick="openRenterCard()">${bulkEsc(h.renter_name||'')} ›</p>
         <p class="muted" style="margin:2px 0 0 0;">${bulkEsc(h.unit_names||'')}</p>
       </div>
       <button class="btn secondary small" onclick="closeRenterPay()">Close</button>
     </div>
+    <p class="muted" style="margin:6px 0 0;font-size:12px;">Tap the name for contact details and to send a reminder.</p>
     <p class="muted" style="margin:10px 0 6px 0;">Tick the months that were paid. Tap <strong>up to here</strong> to tick every month from the oldest to that one. If they paid only part of a month, tap <strong>Part-pay</strong> on that month.</p>
     ${rpRows.length ? `
     <button class="btn secondary small" type="button" onclick="rpToggleAll(${!rpRows.every(r=>r.checked)})" style="margin-bottom:6px;">${rpRows.every(r=>r.checked) ? '☐ Untick all' : '☑ Tick all'}</button>
