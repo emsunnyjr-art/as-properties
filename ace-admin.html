@@ -366,6 +366,7 @@ if(/type=recovery/.test(location.hash) && !/reset-password/.test(location.pathna
       <button onclick="showChangePassword();switchToTab('dashboard')"><span>Change password</span></button>
       <button onclick="logoutApp()"><span>Log out</span></button>
     </div>
+    <p class="muted" style="margin:14px 4px;font-size:13px;">App version <b id="appVerMore"></b> — this is the file your phone loaded. After you upload a new file to GitHub, close the app and reopen it (or pull down to refresh) until this number changes.</p>
   </section>
 
   <!-- ============ PROPERTIES ============ -->
@@ -768,8 +769,10 @@ if (SUPABASE_URL.includes("YOUR_SUPABASE")) {
   sb = supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 }
 
+const APP_VERSION = "2026.12.13-b";
 document.getElementById("todayLabel").textContent = new Date().toLocaleDateString(undefined,
-  { weekday:'long', year:'numeric', month:'long', day:'numeric' });
+  { weekday:'long', year:'numeric', month:'long', day:'numeric' }) + ' · v' + APP_VERSION;
+{ const vm = document.getElementById('appVerMore'); if(vm) vm.textContent = 'v' + APP_VERSION; }
 
 // ---------- tab nav ----------
 document.querySelectorAll('#tabNav button').forEach(btn=>btn.addEventListener('click', ()=>switchToTab(btn.dataset.tab)));
@@ -2230,6 +2233,76 @@ function onUnitsFilterLocationChange(){
   loadUnitsTable();
 }
 
+
+// ---------- Unit card: tap a property to do everything for it ----------
+function closeUnitCard(){ const o = document.getElementById('unitCardOverlay'); if(o) o.style.display = 'none'; }
+function openUnitCard(unitId){
+  const D = window._propData; if(!D) return;
+  const u = D.all.find(x=>x.unit_id === unitId); if(!u) return;
+  const cid = D.cidOf(u), occ = u.occupancy === 'occupied', b = D.bal[cid];
+  const bi = D.bInfo[u.building_id], addr = bi?.locations?.address || bi?.locations?.name || '';
+  let ov = document.getElementById('unitCardOverlay');
+  if(!ov){
+    ov = document.createElement('div'); ov.id = 'unitCardOverlay';
+    ov.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.6);z-index:900;display:flex;align-items:flex-start;justify-content:center;overflow:auto;padding:24px 12px;';
+    ov.addEventListener('click', e=>{ if(e.target === ov) closeUnitCard(); });
+    document.body.appendChild(ov);
+  }
+  ov.style.display = 'flex';
+  const rent = fmtMoney(occ && u.rent_amount ? (u.unit_rent ?? u.rent_amount) : (D.askingPrice[u.unit_id] || 0));
+  const btn = (label, fn, cls) => `<button class="btn ${cls||'secondary'}" style="flex:1 1 150px;" onclick="${fn}">${label}</button>`;
+  const nm = (u.unit_name||'').replace(/'/g,"\\'");
+  const renterBlock = occ ? `
+    <div style="margin:10px 0;line-height:1.7;">
+      <div style="font-size:17px;"><b>${bulkEsc(u.renter_name||'—')}</b></div>
+      ${u.contact_number ? `📞 <a href="tel:${bulkEsc(String(u.contact_number).replace(/[^0-9+]/g,''))}">${bulkEsc(u.contact_number)}</a><br>` : '<span class="muted">No mobile number on file</span><br>'}
+      Rent ${rent}${u.end_date ? ' · contract ends ' + fmtDate(u.end_date) : ''}<br>
+      ${b ? `<b style="color:var(--bad);">${fmtMoney(b.balance)} overdue</b> · ${Number(b.periods_unpaid)} ${periodUnitLabel(b.rent_period, Number(b.periods_unpaid))} unpaid` : '<span class="badge b-paid">Paid up</span>'}
+    </div>` : `<div style="margin:10px 0;"><span class="muted">Available · asking ${rent}</span></div>`;
+  const actions = occ ? [
+      btn('💰 Collect payment', `closeUnitCard();openRenterPay('${cid}')`, ''),
+      btn('📞 Contact renter', `rcFromUnit('${cid}')`, ''),
+      btn('👤 Renter details', `closeUnitCard();switchToTab('renters');showRenterDetail('${u.renter_id}')`),
+      btn('📄 View contract', `printContract('${cid}')`),
+      btn('✏️ Edit contract', `closeUnitCard();switchToTab('contracts');startEditContract('${cid}')`),
+      btn('🚫 Cancel contract', `ucCancel('${cid}')`, 'danger'),
+      btn('🕘 Contract history', `closeUnitCard();filterContractsByUnit('${u.unit_id}','${nm}')`)
+    ] : [
+      btn('➕ New contract for this unit', `newContractForUnit('${u.unit_id}')`, ''),
+      btn('🕘 Past contracts', `closeUnitCard();filterContractsByUnit('${u.unit_id}','${nm}')`)
+    ];
+  actions.push(btn('ℹ️ Unit details', `closeUnitCard();showUnitDetail('${u.unit_id}');document.getElementById('unitDetailPanel').scrollIntoView({behavior:'smooth'})`));
+  actions.push(btn('✏️ Edit unit', `closeUnitCard();startEditUnit('${u.unit_id}')`));
+  ov.innerHTML = `<div class="card" style="max-width:560px;width:100%;margin:0;">
+    <div style="display:flex;justify-content:space-between;gap:10px;align-items:flex-start;">
+      <div><p class="section-title" style="margin:0;">${bulkEsc(u.unit_name)} <span class="badge b-${u.occupancy}">${u.occupancy}</span></p>
+        <p class="muted" style="margin:2px 0 0;">${bulkEsc(u.building_name||'')}${addr?' · '+bulkEsc(addr):''}</p></div>
+      <button class="btn secondary small" onclick="closeUnitCard()">Close</button>
+    </div>
+    ${renterBlock}
+    <div style="display:flex;flex-wrap:wrap;gap:8px;">${actions.join('')}</div>
+    <div style="margin-top:12px;text-align:right;"><button class="btn danger small" onclick="closeUnitCard();confirmDelete(this, () => deleteUnit('${u.unit_id}'))">Delete unit</button></div>
+  </div>`;
+}
+async function rcFromUnit(cid){ closeUnitCard(); await openRenterPay(cid); openRenterCard(); }
+async function ucCancel(cid){
+  await cancelContract(cid);
+  closeUnitCard(); loadUnitsTable();
+}
+function newContractForUnit(unitId){
+  closeUnitCard();
+  const u = allUnits.find(x=>x.id === unitId); if(!u) return alert('Unit not found — please refresh.');
+  const b = allBuildings.find(x=>x.id === u.building_id);
+  switchToTab('contracts');
+  if(typeof editingContractId !== 'undefined' && editingContractId) cancelEditContract();
+  showContractForm(true);
+  document.getElementById('cLocation').value = b?.location_id || '';
+  populateBuildingDropdown();
+  document.getElementById('cBuilding').value = u.building_id || '';
+  pendingUnitSelection = [unitId];
+  populateUnitDropdown();
+}
+
 function propForm(which, quiet){
   const map = { loc:'propFormLoc', bld:'propFormBld', unit:'propFormUnit' };
   Object.entries(map).forEach(([k,id])=>{ const el = document.getElementById(id); if(el && k !== which) el.classList.add('hidden'); });
@@ -2288,6 +2361,7 @@ async function loadUnitsTable(){
   if(locFilter) units = units.filter(u=>u.location_id===locFilter);
   if(bldFilter) units = units.filter(u=>u.building_id===bldFilter);
   if(statusFilter) units = units.filter(u=>u.occupancy===statusFilter);
+  window._propData = { all, bal, askingPrice, bInfo, cidOf };
   document.getElementById('unitsCountLabel').textContent = `(${units.length})` + (statusFilter ? ` · ${statusFilter} only` : '');
 
   const groups = {};
@@ -2303,29 +2377,22 @@ async function loadUnitsTable(){
       <div style="margin-bottom:18px;">
         <p style="font-weight:700;margin:0;">${bulkEsc(bname)}</p>
         <p class="muted" style="margin:0 0 6px;font-size:13px;">${addr?bulkEsc(addr)+' · ':''}${occCount} occupied · ${rows.length-occCount} vacant${bdue>0?` · <span style="color:var(--bad);font-weight:700;">${fmtMoney(bdue)} overdue</span>`:''}</p>
-        <table style="width:100%;table-layout:fixed;"><thead><tr><th>Unit</th><th>Renter</th><th style="width:92px;">Overdue</th><th style="width:34px;"></th></tr></thead><tbody>
+        <table style="width:100%;table-layout:fixed;"><thead><tr><th>Unit</th><th>Renter</th><th style="width:92px;">Overdue</th><th style="width:24px;"></th></tr></thead><tbody>
         ${rows.map(u=>{
           const occ = u.occupancy==='occupied', cid = cidOf(u), b = bal[cid];
           const rent = fmtMoney(occ && u.rent_amount ? (u.unit_rent ?? u.rent_amount) : (askingPrice[u.unit_id] || 0));
           const nm = (u.unit_name||'').replace(/'/g,"\\'");
           const renterCell = occ
-            ? `<strong style="${cid?'cursor:pointer;color:var(--accent);':''}" ${cid?`onclick="openRenterPay('${cid}')"`:''}>${bulkEsc(u.renter_name||'—')}</strong><br><span class="muted" style="font-size:12px;">${rent}${u.end_date?' · ends '+fmtDate(u.end_date):''}</span>`
+            ? `<strong>${bulkEsc(u.renter_name||'—')}</strong><br><span class="muted" style="font-size:12px;">${rent}${u.end_date?' · ends '+fmtDate(u.end_date):''}</span>`
             : `<span class="muted">Available</span><br><span class="muted" style="font-size:12px;">asking ${rent}</span>`;
           const dueCell = !occ ? '<span class="muted">—</span>' : (b
-            ? `<span style="color:var(--bad);font-weight:700;cursor:pointer;" onclick="openRenterPay('${cid}')">${fmtMoney(b.balance)}<br><span style="font-size:12px;font-weight:400;">${Number(b.periods_unpaid)} ${periodUnitLabel(b.rent_period, Number(b.periods_unpaid))} ›</span></span>`
+            ? `<span style="color:var(--bad);font-weight:700;">${fmtMoney(b.balance)}<br><span style="font-size:12px;font-weight:400;">${Number(b.periods_unpaid)} ${periodUnitLabel(b.rent_period, Number(b.periods_unpaid))} ›</span></span>`
             : '<span class="badge b-paid">Paid up</span>');
-          return `<tr id="unitRow-${u.unit_id}">
+          return `<tr id="unitRow-${u.unit_id}" style="cursor:pointer;" onclick="openUnitCard('${u.unit_id}')">
             <td style="word-break:break-word;"><strong>${bulkEsc(u.unit_name)}</strong><br><span class="badge b-${u.occupancy}">${u.occupancy}</span></td>
             <td style="word-break:break-word;">${renterCell}</td>
             <td>${dueCell}</td>
-            <td onclick="var d=this.parentNode.nextElementSibling;var o=d.style.display==='none';d.style.display=o?'':'none';this.textContent=o?'▴':'▾';" style="text-align:center;font-size:18px;cursor:pointer;">▾</td></tr>
-          <tr style="display:none;"><td colspan="4" style="padding:2px 8px 10px;"><div style="display:flex;flex-wrap:wrap;gap:6px;">
-            <button class="btn small" onclick="showUnitDetail('${u.unit_id}')">View</button>
-            ${cid?`<button class="btn small" onclick="openRenterPay('${cid}')">Collect</button>`:''}
-            <button class="btn secondary small" onclick="filterContractsByUnit('${u.unit_id}','${nm}')">Contracts</button>
-            <button class="btn secondary small" onclick="startEditUnit('${u.unit_id}')">Edit</button>
-            <button class="btn danger small" onclick="confirmDelete(this, () => deleteUnit('${u.unit_id}'))">Delete</button>
-          </div></td></tr>`;
+            <td style="text-align:center;font-size:20px;">›</td></tr>`;
         }).join('')}
         </tbody></table>
       </div>`;
