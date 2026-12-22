@@ -103,6 +103,7 @@ if(/type=recovery/.test(location.hash) && !/reset-password/.test(location.pathna
   details.moreFilters{margin-bottom:10px;} details.moreFilters>summary{cursor:pointer;color:var(--accent);font-size:15px;padding:6px 2px;}
   .cardGrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(340px,1fr));gap:12px;}
   .cardGrid .hcard{margin:0;}
+  .rn{color:var(--accent);cursor:pointer;border-bottom:1px dotted var(--accent);}
   .tag{display:inline-block;padding:2px 10px;border-radius:20px;font-size:13px;font-weight:700;}
   .tag.bad{background:rgba(239,91,91,.15);color:var(--bad);} .tag.warn{background:rgba(242,184,75,.15);color:var(--warn);} .tag.good{background:rgba(62,207,142,.15);color:var(--good);} .tag.mute{background:rgba(143,163,179,.15);color:var(--muted);}
   .hcard .acts.one{grid-template-columns:1fr;}
@@ -769,7 +770,7 @@ if (SUPABASE_URL.includes("YOUR_SUPABASE")) {
   sb = supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 }
 
-const APP_VERSION = "2026.12.13-b";
+const APP_VERSION = "2026.12.22-b";
 document.getElementById("todayLabel").textContent = new Date().toLocaleDateString(undefined,
   { weekday:'long', year:'numeric', month:'long', day:'numeric' }) + ' · v' + APP_VERSION;
 { const vm = document.getElementById('appVerMore'); if(vm) vm.textContent = 'v' + APP_VERSION; }
@@ -1451,7 +1452,7 @@ async function loadBalanceSummary(){
     balanceContextMap[r.contract_id] = { amount: r.balance, renterName: r.renter_name, unitName: r.unit_names, msg, contact: r.contact_number };
     return `
       <tr class="clickRow" onclick="balanceRowClick(event,'${r.contract_id}')" title="Click to select months and record payment">
-        <td><strong>${r.renter_name}</strong>${r.status==='cancelled' ? '<br><span class="badge b-cancelled">cancelled · recovering</span>' : ''}${r.past_end_date ? `<br><span class="badge b-expiring" title="No newer contract is on file, so the same terms continue">Lease ended ${fmtDate(r.end_date)} · continuing</span>` : ''}</td>
+        <td><strong>${rnl(r.renter_id, r.contract_id, r.renter_name)}</strong>${r.status==='cancelled' ? '<br><span class="badge b-cancelled">cancelled · recovering</span>' : ''}${r.past_end_date ? `<br><span class="badge b-expiring" title="No newer contract is on file, so the same terms continue">Lease ended ${fmtDate(r.end_date)} · continuing</span>` : ''}</td>
         <td>${r.unit_names || '—'}</td>
         <td>${n} ${label}</td>
         <td style="color:var(--bad);font-weight:700;">${fmtMoney(r.balance)}</td>
@@ -1489,7 +1490,7 @@ async function loadEndingLeases(){
                      : days <= 30 ? ['b-overdue', `${days} day${days===1?'':'s'} left`]
                      : ['b-expiring', `${days} days left`];
     return `<div class="hcard">
-      <div class="top"><div class="nm">${bulkEsc(c.renters?.name||'—')}</div><span class="badge ${cls}">${txt}</span></div>
+      <div class="top"><div class="nm">${rnl(c.renter_id, c.id, c.renters?.name)}</div><span class="badge ${cls}">${txt}</span></div>
       <div class="sub">${places[c.id] ? '📍 ' + bulkEsc(places[c.id]) + '<br>' : ''}${bulkEsc(units||'—')} · ${fmtMoney(c.rent_amount)} ${bulkEsc(c.rent_period||'')} · ends ${fmtDate(c.end_date)}</div>
       <div class="acts">${c.renters?.contact_number ? `<a class="lnkbtn" href="${smsHref(c.renters.contact_number, 'Hi '+(c.renters?.name||'')+', your lease ends on '+fmtDateLong(c.end_date)+'. Please let us know if you would like to renew.')}">Message</a>` : '<span></span>'}
         <button class="btn secondary big" onclick="openRenterPay('${c.id}')">Open</button></div></div>`;
@@ -1558,7 +1559,7 @@ async function loadDashboard(){
     document.getElementById('overdueCards').innerHTML = top.slice(0,3).map(r=>{
       const n = Number(r.periods_unpaid), ctx = balanceContextMap[r.contract_id] || {};
       return `<div class="hcard">
-        <div class="top"><div class="nm">${bulkEsc(r.renter_name)}</div><div class="amt" style="color:var(--bad);">${fmtMoney(r.balance)}</div></div>
+        <div class="top"><div class="nm">${rnl(r.renter_id, r.contract_id, r.renter_name)}</div><div class="amt" style="color:var(--bad);">${fmtMoney(r.balance)}</div></div>
         <div class="sub">${places[r.contract_id] ? '📍 ' + bulkEsc(places[r.contract_id]) + '<br>' : ''}${bulkEsc(r.unit_names||'—')} · ${n} ${periodUnitLabel(r.rent_period, n)} unpaid</div>
         <div class="acts">
           ${r.contact_number ? `<a class="lnkbtn" href="${smsHref(r.contact_number, ctx.msg||'')}">Message</a>` : '<span></span>'}
@@ -1625,7 +1626,7 @@ async function loadDashboard(){
     div.innerHTML = `
       <div>
         <span class="badge ${badgeClass}">${typeLabel}</span><br>
-        <strong>${r.renter_name}</strong> — ${r.unit_name}${r.building_name ? ' ('+r.building_name+')' : ''}
+        <strong>${rnl(r.renter_id, r.contract_id, r.renter_name)}</strong> — ${r.unit_name}${r.building_name ? ' ('+r.building_name+')' : ''}
         <div class="muted">${r.reminder_type==='contract_expiring' ? 'Ends' : 'Due'}: ${fmtDate(r.target_date)}${r.amount_due ? ' • '+fmtMoney(isPlan ? planLeft : r.amount_due) : ''}${isPlan ? ' • payment plan' : ''}</div>
       </div>
       <div>
@@ -2235,6 +2236,24 @@ function onUnitsFilterLocationChange(){
 
 
 // ---------- Unit card: tap a property to do everything for it ----------
+
+// ---------- One renter link everywhere: tap any renter name -> that renter's full record ----------
+function rnl(rid, cid, name){
+  const nm = bulkEsc(name == null || name === '' ? '—' : name);
+  if(!rid && !cid) return nm;
+  return `<span class="rn" title="Open renter record" onclick="event.preventDefault();event.stopPropagation();openRenter('${rid||''}','${cid||''}')">${nm}</span>`;
+}
+async function openRenter(renterId, contractId){
+  if(!renterId && contractId){
+    const { data: c } = await sb.from('contracts').select('renter_id').eq('id', contractId).maybeSingle();
+    renterId = c?.renter_id;
+  }
+  if(!renterId) return alert('Renter not found.');
+  try{ closeUnitCard(); }catch(_){} try{ closeRenterCard(); }catch(_){} try{ closeRenterPay(); }catch(_){}
+  switchToTab('renters');
+  showRenterDetail(renterId);
+}
+
 function closeUnitCard(){ const o = document.getElementById('unitCardOverlay'); if(o) o.style.display = 'none'; }
 function openUnitCard(unitId){
   const D = window._propData; if(!D) return;
@@ -2254,7 +2273,7 @@ function openUnitCard(unitId){
   const nm = (u.unit_name||'').replace(/'/g,"\\'");
   const renterBlock = occ ? `
     <div style="margin:10px 0;line-height:1.7;">
-      <div style="font-size:17px;"><b>${bulkEsc(u.renter_name||'—')}</b></div>
+      <div style="font-size:17px;"><b>${rnl(u.renter_id, cid, u.renter_name)}</b></div>
       ${u.contact_number ? `📞 <a href="tel:${bulkEsc(String(u.contact_number).replace(/[^0-9+]/g,''))}">${bulkEsc(u.contact_number)}</a><br>` : '<span class="muted">No mobile number on file</span><br>'}
       Rent ${rent}${u.end_date ? ' · contract ends ' + fmtDate(u.end_date) : ''}<br>
       ${b ? `<b style="color:var(--bad);">${fmtMoney(b.balance)} overdue</b> · ${Number(b.periods_unpaid)} ${periodUnitLabel(b.rent_period, Number(b.periods_unpaid))} unpaid` : '<span class="badge b-paid">Paid up</span>'}
@@ -2266,6 +2285,7 @@ function openUnitCard(unitId){
       btn('📄 View contract', `printContract('${cid}')`),
       btn('✏️ Edit contract', `closeUnitCard();switchToTab('contracts');startEditContract('${cid}')`),
       btn('🚫 Cancel contract', `ucCancel('${cid}')`, 'danger'),
+      btn('🗑 Delete (never used)', `closeUnitCard();deleteContract('${cid}')`),
       btn('🕘 Contract history', `closeUnitCard();filterContractsByUnit('${u.unit_id}','${nm}')`)
     ] : [
       btn('➕ New contract for this unit', `newContractForUnit('${u.unit_id}')`, ''),
@@ -2284,10 +2304,11 @@ function openUnitCard(unitId){
     <div style="margin-top:12px;text-align:right;"><button class="btn danger small" onclick="closeUnitCard();confirmDelete(this, () => deleteUnit('${u.unit_id}'))">Delete unit</button></div>
   </div>`;
 }
+async function rcFromRecord(cid){ await openRenterPay(cid); openRenterCard(); }
 async function rcFromUnit(cid){ closeUnitCard(); await openRenterPay(cid); openRenterCard(); }
 async function ucCancel(cid){
+  closeUnitCard();
   await cancelContract(cid);
-  closeUnitCard(); loadUnitsTable();
 }
 function newContractForUnit(unitId){
   closeUnitCard();
@@ -2383,7 +2404,7 @@ async function loadUnitsTable(){
           const rent = fmtMoney(occ && u.rent_amount ? (u.unit_rent ?? u.rent_amount) : (askingPrice[u.unit_id] || 0));
           const nm = (u.unit_name||'').replace(/'/g,"\\'");
           const renterCell = occ
-            ? `<strong>${bulkEsc(u.renter_name||'—')}</strong><br><span class="muted" style="font-size:12px;">${rent}${u.end_date?' · ends '+fmtDate(u.end_date):''}</span>`
+            ? `<strong>${rnl(u.renter_id, cid, u.renter_name)}</strong><br><span class="muted" style="font-size:12px;">${rent}${u.end_date?' · ends '+fmtDate(u.end_date):''}</span>`
             : `<span class="muted">Available</span><br><span class="muted" style="font-size:12px;">asking ${rent}</span>`;
           const dueCell = !occ ? '<span class="muted">—</span>' : (b
             ? `<span style="color:var(--bad);font-weight:700;">${fmtMoney(b.balance)}<br><span style="font-size:12px;font-weight:400;">${Number(b.periods_unpaid)} ${periodUnitLabel(b.rent_period, Number(b.periods_unpaid))} ›</span></span>`
@@ -2967,6 +2988,7 @@ async function showRenterDetailInner(renterId, fromPop){
       <div class="muted" style="font-size:14px;">${totalOwed>0 ? 'Owed now' : 'Nothing owed'}</div>
       <div class="rdOwed" style="color:${totalOwed>0?'var(--bad)':'var(--good)'};">${fmtMoney(totalOwed)}</div>
       ${mainBtn}
+      ${activeIds.length ? `<button class="btn secondary big" style="margin-top:8px;width:100%;" onclick="rcFromRecord('${activeIds[0]}')">💬 Send message (Viber, Messenger, SMS…)</button>` : ''}
       <button class="btn secondary big" style="margin-top:8px;" onclick="openPaidHistory({renterId:'${r.id}'})">📜 Paid history per unit</button>
     </div>
     ${planHtml}
@@ -3259,7 +3281,7 @@ async function loadPlansList(){
     const late = Number(p.late_count) > 0 ? ` <span class="tag bad">${p.late_count} late · ${fmtMoney(p.late_amount)}</span>` : '';
     const sp = fm[p.id];
     return `<div class="hcard" style="margin-top:8px;">
-      <div class="top"><div class="nm">${bulkEsc(p.renter_name)}</div><div class="amt">${fmtMoney(p.remaining)} left</div></div>
+      <div class="top"><div class="nm">${rnl(p.renter_id, p.contract_id, p.renter_name)}</div><div class="amt">${fmtMoney(p.remaining)} left</div></div>
       <div class="sub">${bulkEsc(p.unit_names||'')} · ${fmtMoney(p.paid_total)} paid of ${fmtMoney(p.total_amount)}${p.next_due_date ? ` · next ${fmtMoney(p.next_amount)} on ${fmtDate(p.next_due_date)}` : ''}</div>
       <div>${tag}${late}</div>
       <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px;">
@@ -4221,7 +4243,7 @@ function contractRowHtml(c, unitNames, opts){
   return `
     <tr class="${opts.rowClass||''}" ${opts.hidden ? 'style="display:none;"' : ''}>
       <td>${opts.indent ? '<span class="muted">↳ </span>' : ''}${(unitNames||[]).filter(Boolean).join(', ') || '—'}</td>
-      <td>${c.renters?.name||'—'}</td>
+      <td>${rnl(c.renter_id, c.id, c.renters?.name)}</td>
       <td>${escalationActive(c) ? `${fmtMoney(currentEscalatedRent(c))}<br><span class="muted" style="font-size:11px;" title="Starting rent ${fmtMoney(c.rent_amount)}">${escalationLabel(c)}</span>` : fmtMoney(c.rent_amount)}</td>
       <td>${fmtDate(c.start_date)}</td>
       <td>${fmtDate(c.end_date)}</td>
@@ -4240,6 +4262,7 @@ function contractRowHtml(c, unitNames, opts){
           ? `<button class="btn small" style="background:var(--good);" onclick="viewSignature('${c.id}')">✅ Signed</button>`
           : (c.status==='active' && !c.signed_file_path ? `<button class="btn secondary small" onclick="sendForSignature('${c.id}')">✍️ Send for signature</button>` : '')}
         ${c.status==='active' ? `<button class="btn danger small" onclick="cancelContract('${c.id}')">Cancel</button>` : ''}
+        <button class="btn secondary small" title="Only for a contract that was never used" onclick="deleteContract('${c.id}')">🗑 Delete</button>
         ${c.status==='cancelled' ? (c.recover_dues
             ? `<button class="btn secondary small" onclick="setRecoverDues('${c.id}', false)" title="Remove its unpaid rent from every list">Write off dues</button>`
             : `<button class="btn secondary small" onclick="setRecoverDues('${c.id}', true)" title="Put its unpaid rent back on the overdue list">Recover dues</button>`) : ''}
@@ -4354,6 +4377,28 @@ async function loadContractsTable(){
     `<tr><td colspan="8" class="muted">${hideCancelledContracts && (allData||[]).length ? 'Cancelled contracts are hidden. Tap "Show cancelled contracts" to see them.' : 'No contracts yet.'}</td></tr>`;
 }
 
+
+// One refresh for everything a contract change touches, so the screen is right the moment you act (no waiting for background sync)
+async function refreshAfterContractChange(){
+  try{ await loadOccupiedUnits(); }catch(_){}
+  const jobs = [loadContractsTable, loadDashboard, loadUnitsTable, loadPayContractSelect, loadRemindCard];
+  await Promise.all(jobs.map(f=>{ try{ return typeof f === 'function' ? f() : null; }catch(_){ return null; } }));
+  try{ populateUnitDropdown(); }catch(_){}
+}
+async function deleteContract(id){
+  if(!confirm('Delete this contract completely?\n\nUse this only for a contract that was never used (a preview or draft for a renter who did not go ahead). It is removed with its schedule, and the unit becomes free.\n\nA contract with real payments cannot be deleted — cancel it instead.')) return;
+  const { error } = await sb.rpc('delete_unused_contract', { p_contract_id: id });
+  if(error){
+    const m = error.message || '';
+    alert(/delete_unused_contract/.test(m) && /not exist|find|schema cache/i.test(m)
+      ? 'Delete is not switched on yet. Run ace-feature-update-52.sql once in Supabase (SQL Editor), then try again.'
+      : 'Could not delete: ' + m);
+    return;
+  }
+  announceOccupancy();
+  await refreshAfterContractChange();
+}
+
 async function cancelContract(id){
   const { data: cc } = await sb.from('contracts').select('start_date').eq('id', id).single();
   const today = manilaToday();
@@ -4367,6 +4412,7 @@ async function cancelContract(id){
   const { error } = await sb.from('contracts').update({ status:'cancelled', end_date: cancelDate, recover_dues: recover }).eq('id', id);
   if(error){ alert('Could not cancel: ' + error.message + '\n\nIf it mentions recover_dues, run ace-feature-update-26.sql first.'); return; }
   announceOccupancy();
+  await refreshAfterContractChange();
   try{
     const { data: cu } = await sb.from('contract_units').select('unit_id').eq('contract_id', id);
     const ids = (cu||[]).map(x=>x.unit_id);
@@ -4387,7 +4433,7 @@ async function setRecoverDues(id, recover){
   if(!confirm(msg)) return;
   const { error } = await sb.from('contracts').update({ recover_dues: recover }).eq('id', id);
   if(error){ alert('Could not change it: ' + error.message); return; }
-  loadContractsTable(); loadDashboard();
+  refreshAfterContractChange();
 }
 
 
@@ -5208,7 +5254,7 @@ function rpRender(){
     <div style="display:flex;justify-content:space-between;gap:10px;align-items:flex-start;">
       <div>
         <p class="section-title" style="margin:0;cursor:pointer;color:var(--accent);" title="Open contact card and send a reminder" onclick="openRenterCard()">${bulkEsc(h.renter_name||'')} ›</p>
-        <p class="muted" style="margin:2px 0 0 0;">${bulkEsc(h.unit_names||'')}</p>
+        <p class="muted" style="margin:2px 0 0 0;">${bulkEsc(h.unit_names||'')} · <span class="rn" onclick="openRenter('', rpContractId)">Full renter record ›</span></p>
       </div>
       <button class="btn secondary small" onclick="closeRenterPay()">Close</button>
     </div>
@@ -5807,16 +5853,16 @@ function statRenderBody(){
   const cmp = (a,b)=> (a.bname||'').localeCompare(b.bname||'') || ((a.u||{}).unit_name||'').localeCompare(((b.u||{}).unit_name||''), undefined, {numeric:true});
   if(kind === 'occupied'){
     body.innerHTML = `<table><thead><tr><th>Unit</th><th>Building</th><th>Renter</th><th>Rent</th><th>Lease ends</th></tr></thead><tbody>${
-      rows.sort(cmp).map(x=>{ const u=x.u; return `<tr><td>${bulkEsc(u.unit_name)}</td><td>${bulkEsc(x.bname||'—')}</td><td>${bulkEsc(u.renter_name||'—')}</td><td>${u.rent_amount!=null?fmtMoney(u.unit_rent ?? u.rent_amount):'—'}</td><td>${u.end_date?fmtDate(u.end_date):'—'}</td></tr>`; }).join('') || '<tr><td colspan="5" class="muted">Nothing matches.</td></tr>'}</tbody></table>`;
+      rows.sort(cmp).map(x=>{ const u=x.u; return `<tr><td>${bulkEsc(u.unit_name)}</td><td>${bulkEsc(x.bname||'—')}</td><td>${rnl(u.renter_id, u.active_contract_id||u.contract_id, u.renter_name)}</td><td>${u.rent_amount!=null?fmtMoney(u.unit_rent ?? u.rent_amount):'—'}</td><td>${u.end_date?fmtDate(u.end_date):'—'}</td></tr>`; }).join('') || '<tr><td colspan="5" class="muted">Nothing matches.</td></tr>'}</tbody></table>`;
   } else if(kind === 'vacant'){
     body.innerHTML = `<table><thead><tr><th>Unit</th><th>Building</th><th>Asking price</th></tr></thead><tbody>${
       rows.sort(cmp).map(x=>`<tr><td>${bulkEsc(x.u.unit_name)}</td><td>${x.bname?bulkEsc(x.bname):'<span class="muted">— not set</span>'}</td><td>${x.price?fmtMoney(x.price):'—'}</td></tr>`).join('') || '<tr><td colspan="3" class="muted">Nothing matches.</td></tr>'}</tbody></table>`;
   } else if(kind === 'unpaid'){
     body.innerHTML = `<p class="muted" style="margin:0 0 4px;">Tap a name to collect · tap ▾ for balance and dates.</p><table style="width:100%;table-layout:fixed;"><thead><tr><th>Renter</th><th style="width:76px;">Unpaid</th><th style="width:36px;"></th></tr></thead><tbody>${
-      rows.sort((a,b)=>b.value-a.value).map(x=>{ const r=x.r, n=Number(r.periods_unpaid); return `<tr class="clickRow" onclick="openRenterPay('${r.contract_id}')"><td style="word-break:break-word;"><strong>${bulkEsc(r.renter_name)}</strong><br><span class="muted" style="font-size:12px;">${bulkEsc(x.bname||'')} · ${bulkEsc(r.unit_names||'—')}</span></td><td>${n} ${periodUnitLabel(r.rent_period, n)}</td><td onclick="event.stopPropagation();var d=this.parentNode.nextElementSibling;var o=d.style.display==='none';d.style.display=o?'':'none';this.textContent=o?'▴':'▾';" style="text-align:center;font-size:18px;cursor:pointer;">▾</td></tr><tr style="display:none;"><td colspan="3" style="padding:2px 8px 10px;"><span style="color:var(--bad);font-weight:700;">${fmtMoney(r.balance)}</span> <span class="muted">· ${bulkEsc(balanceRangeText(r))}</span></td></tr>`; }).join('') || '<tr><td colspan="3" class="muted">Nothing matches.</td></tr>'}</tbody></table>`;
+      rows.sort((a,b)=>b.value-a.value).map(x=>{ const r=x.r, n=Number(r.periods_unpaid); return `<tr class="clickRow" onclick="openRenterPay('${r.contract_id}')"><td style="word-break:break-word;"><strong>${rnl(r.renter_id, r.contract_id, r.renter_name)}</strong><br><span class="muted" style="font-size:12px;">${bulkEsc(x.bname||'')} · ${bulkEsc(r.unit_names||'—')}</span></td><td>${n} ${periodUnitLabel(r.rent_period, n)}</td><td onclick="event.stopPropagation();var d=this.parentNode.nextElementSibling;var o=d.style.display==='none';d.style.display=o?'':'none';this.textContent=o?'▴':'▾';" style="text-align:center;font-size:18px;cursor:pointer;">▾</td></tr><tr style="display:none;"><td colspan="3" style="padding:2px 8px 10px;"><span style="color:var(--bad);font-weight:700;">${fmtMoney(r.balance)}</span> <span class="muted">· ${bulkEsc(balanceRangeText(r))}</span></td></tr>`; }).join('') || '<tr><td colspan="3" class="muted">Nothing matches.</td></tr>'}</tbody></table>`;
   } else {
     body.innerHTML = `<table><thead><tr><th>Renter</th><th>Unit(s)</th><th>Building</th><th>Ends</th><th>Days left</th></tr></thead><tbody>${
-      rows.sort((a,b)=>String(a.r.target_date).localeCompare(String(b.r.target_date))).map(x=>{ const r=x.r; return `<tr><td><strong>${bulkEsc(r.renter_name)}</strong></td><td>${bulkEsc(r.unit_name||'—')}</td><td>${bulkEsc(x.bname||'—')}</td><td>${fmtDate(r.target_date)}</td><td>${r.days_offset}</td></tr>`; }).join('') || '<tr><td colspan="5" class="muted">No leases are ending within 30 days.</td></tr>'}</tbody></table>`;
+      rows.sort((a,b)=>String(a.r.target_date).localeCompare(String(b.r.target_date))).map(x=>{ const r=x.r; return `<tr><td><strong>${rnl(r.renter_id, r.contract_id, r.renter_name)}</strong></td><td>${bulkEsc(r.unit_name||'—')}</td><td>${bulkEsc(x.bname||'—')}</td><td>${fmtDate(r.target_date)}</td><td>${r.days_offset}</td></tr>`; }).join('') || '<tr><td colspan="5" class="muted">No leases are ending within 30 days.</td></tr>'}</tbody></table>`;
   }
 }
 
@@ -6744,7 +6790,7 @@ function remindRowHtml(g, sent){
   const contact = [g.phone, g.email].filter(Boolean).map(bulkEsc).join(' · ') || '<span style="color:var(--bad);">No mobile/email on file</span>';
   return `<details style="border-top:1px solid rgba(255,255,255,.08);${s?'opacity:.5;':''}">
     <summary style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:7px 0;cursor:pointer;list-style:none;">
-      <span style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${s?'✔ ':''}<b>${bulkEsc(g.name)}</b></span>
+      <span style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${s?'✔ ':''}<b>${rnl(g.renter_id, g.contract_id, g.name)}</b></span>
       <span style="white-space:nowrap;font-size:13px;">${fmtMoney(g.total)} · ${chip} ▾</span></summary>
     <div style="padding:0 0 10px;font-size:13px;">
       <div class="muted" style="margin-bottom:4px;">${bulkEsc(g.building||'')} ${bulkEsc(g.unit||'')}</div>
@@ -6753,7 +6799,7 @@ function remindRowHtml(g, sent){
       <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
         <button class="btn small" onclick="remindOpen('${g.contract_id}')">Send</button>
         <button class="btn secondary small" onclick="openRenterPay('${g.contract_id}')">Collect</button>
-        ${g.renter_id?`<button class="btn secondary small" onclick="showRenterDetail('${g.renter_id}')">Renter</button>`:''}
+        <button class="btn secondary small" onclick="openRenter('${g.renter_id||''}','${g.contract_id}')">Renter</button>
         <label style="display:flex;align-items:center;gap:4px;margin:0;"><input type="checkbox" style="width:auto;" ${s?'checked':''} onchange="remindTick('${g.contract_id}', this.checked)"> Sent</label>
       </div></div></details>`;
 }
