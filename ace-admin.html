@@ -770,7 +770,7 @@ if (SUPABASE_URL.includes("YOUR_SUPABASE")) {
   sb = supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 }
 
-const APP_VERSION = "2026.12.22-b";
+const APP_VERSION = "2026.12.22-c";
 document.getElementById("todayLabel").textContent = new Date().toLocaleDateString(undefined,
   { weekday:'long', year:'numeric', month:'long', day:'numeric' }) + ' · v' + APP_VERSION;
 { const vm = document.getElementById('appVerMore'); if(vm) vm.textContent = 'v' + APP_VERSION; }
@@ -2304,6 +2304,11 @@ function openUnitCard(unitId){
     <div style="margin-top:12px;text-align:right;"><button class="btn danger small" onclick="closeUnitCard();confirmDelete(this, () => deleteUnit('${u.unit_id}'))">Delete unit</button></div>
   </div>`;
 }
+async function rcContractAct(what, cid, renterId){
+  if(what === 'edit'){ switchToTab('contracts'); startEditContract(cid); return; }
+  if(what === 'cancel') await cancelContract(cid); else await deleteContract(cid);
+  showRenterDetail(renterId);
+}
 async function rcFromRecord(cid){ await openRenterPay(cid); openRenterCard(); }
 async function rcFromUnit(cid){ closeUnitCard(); await openRenterPay(cid); openRenterCard(); }
 async function ucCancel(cid){
@@ -2990,6 +2995,22 @@ async function showRenterDetailInner(renterId, fromPop){
       ${mainBtn}
       ${activeIds.length ? `<button class="btn secondary big" style="margin-top:8px;width:100%;" onclick="rcFromRecord('${activeIds[0]}')">💬 Send message (Viber, Messenger, SMS…)</button>` : ''}
       <button class="btn secondary big" style="margin-top:8px;" onclick="openPaidHistory({renterId:'${r.id}'})">📜 Paid history per unit</button>
+    </div>
+    <div class="card">
+      <p class="section-title" style="margin-top:0;">Contracts (${contractRows.length})</p>
+      ${[...contractRows].sort((a,b)=>(a.status==='active'?0:1)-(b.status==='active'?0:1) || String(b.start_date).localeCompare(String(a.start_date))).map(u=>{
+        const bb = balByContract[u.contract_id], owes = bb && Number(bb.periods_unpaid) > 0, act = u.status==='active';
+        return `<div style="border-top:1px solid rgba(255,255,255,.1);padding:10px 0;">
+          <div style="display:flex;justify-content:space-between;gap:8px;"><b>${bulkEsc(u.unit_names.join(', '))}</b><span class="badge b-${u.status}">${u.status}</span></div>
+          <div class="muted" style="font-size:13px;">${fmtMoney(u.rent_amount)}/${bulkEsc(u.rent_period||'month')} · ${fmtDate(u.start_date)} → ${fmtDate(u.end_date)}${owes ? ` · <span style="color:var(--bad);font-weight:700;">${fmtMoney(bb.balance)} unpaid (${Number(bb.periods_unpaid)})</span>` : ''}</div>
+          <div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:6px;">
+            <button class="btn small" onclick="printContract('${u.contract_id}')">View</button>
+            ${owes ? `<button class="btn small" onclick="openRenterPay('${u.contract_id}')">Collect</button>` : ''}
+            <button class="btn secondary small" onclick="rcContractAct('edit','${u.contract_id}','${r.id}')">Edit</button>
+            ${act ? `<button class="btn danger small" onclick="rcContractAct('cancel','${u.contract_id}','${r.id}')">Cancel</button>` : ''}
+            <button class="btn secondary small" onclick="rcContractAct('delete','${u.contract_id}','${r.id}')">🗑 Delete</button>
+          </div></div>`; }).join('') || '<p class="muted">No contracts on file.</p>'}
+      <button class="btn secondary big" style="margin-top:8px;width:100%;" onclick="switchToTab('contracts');showContractForm(true)">➕ New contract</button>
     </div>
     ${planHtml}
     <div class="card">
